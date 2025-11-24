@@ -1,8 +1,16 @@
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
-import 'package:video_player/video_player.dart';
 
-void main() {
+import 'app_colors.dart';
+import 'firebase_options.dart';
+import 'home_page.dart';
+import 'onboarding_page.dart';
+import 'services/session_preferences.dart';
+
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   runApp(const MyApp());
 }
 
@@ -12,149 +20,105 @@ class MyApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'New Laris',
+      title: 'LARIS AI',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF38B6FF)),
+        colorScheme: ColorScheme.fromSeed(seedColor: AppColors.primary),
       ),
-      home: const SplashView(),
+      home: const _StartupRouter(),
     );
   }
 }
 
-class SplashView extends StatefulWidget {
-  const SplashView({super.key});
+class _StartupRouter extends StatefulWidget {
+  const _StartupRouter();
 
   @override
-  State<SplashView> createState() => _SplashViewState();
+  State<_StartupRouter> createState() => _StartupRouterState();
 }
 
-class _SplashViewState extends State<SplashView> {
-  late final VideoPlayerController _videoController;
-  late final Future<void> _initializeVideo;
-  bool _hasNavigated = false;
+class _StartupRouterState extends State<_StartupRouter> {
+  late final Future<bool> _shouldAutoLogin;
 
   @override
   void initState() {
     super.initState();
-    _videoController = VideoPlayerController.asset('assets/splash.mp4');
-    _initializeVideo = _videoController.initialize().then((_) {
-      if (!mounted) return;
-      setState(() {});
-      _videoController
-        ..setLooping(false)
-        ..setVolume(0.0)
-        ..setPlaybackSpeed(1.5)
-        ..play();
-    });
-
-    _videoController.addListener(_handleVideoStatus);
-
-    Future.delayed(const Duration(seconds: 8), _navigateToHome);
+    _shouldAutoLogin = _resolveAutoLoginPreference();
   }
 
-  void _handleVideoStatus() {
-    if (!_videoController.value.isInitialized) return;
-    final position = _videoController.value.position;
-    final duration = _videoController.value.duration;
-    if (position >= duration) {
-      _navigateToHome();
-    }
-  }
-
-  void _navigateToHome() {
-    if (_hasNavigated || !mounted) return;
-    _hasNavigated = true;
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const MyHomePage(title: 'Beranda')),
-    );
-  }
-
-  @override
-  void dispose() {
-    _videoController
-      ..removeListener(_handleVideoStatus)
-      ..dispose();
-    super.dispose();
+  Future<bool> _resolveAutoLoginPreference() async {
+    final rememberMeEnabled = await SessionPreferences.getRememberMeEnabled();
+    final currentUser = FirebaseAuth.instance.currentUser;
+    return rememberMeEnabled && currentUser != null;
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFF38B6FF),
-      body: FutureBuilder<void>(
-        future: _initializeVideo,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            return const Center(child: CircularProgressIndicator());
-          }
-
-          if (snapshot.connectionState != ConnectionState.done) {
-            return const Center(child: CircularProgressIndicator());
-          }
-
-          if (!_videoController.value.isInitialized) {
-            return const Center(child: CircularProgressIndicator());
-          }
-
-          return Align(
-            alignment: const Alignment(-0.2, 0.0),
-            child: SizedBox(
-              width: 260,
-              child: AspectRatio(
-                aspectRatio: _videoController.value.aspectRatio,
-                child: VideoPlayer(_videoController),
-              ),
+    return FutureBuilder<bool>(
+      future: _shouldAutoLogin,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Scaffold(
+            body: Center(
+              child: CircularProgressIndicator(color: AppColors.primary),
             ),
           );
-        },
-      ),
+        }
+
+        final shouldGoHome = snapshot.data ?? false;
+        return shouldGoHome ? const HomePage() : const _OnboardingWithLoading();
+      },
     );
   }
 }
 
-class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.title});
-
-  final String title;
+class _OnboardingWithLoading extends StatefulWidget {
+  const _OnboardingWithLoading();
 
   @override
-  State<MyHomePage> createState() => _MyHomePageState();
+  State<_OnboardingWithLoading> createState() => _OnboardingWithLoadingState();
 }
 
-class _MyHomePageState extends State<MyHomePage> {
-  int _counter = 0;
+class _OnboardingWithLoadingState extends State<_OnboardingWithLoading> {
+  bool _isLoading = true;
 
-  void _incrementCounter() {
-    setState(() {
-      _counter++;
+  @override
+  void initState() {
+    super.initState();
+    Future.delayed(const Duration(seconds: 2), () {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.title),
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-      ),
-      body: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: <Widget>[
-            const Text('Tombol ditekan sebanyak:'),
-            Text(
-              '$_counter',
-              style: Theme.of(context).textTheme.headlineMedium,
-            ),
-          ],
+    if (_isLoading) {
+      return const Scaffold(body: Center(child: _SimpleLoadingIndicator()));
+    }
+
+    return const OnboardingPage();
+  }
+}
+
+class _SimpleLoadingIndicator extends StatelessWidget {
+  const _SimpleLoadingIndicator();
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const CircularProgressIndicator(color: AppColors.primary),
+        const SizedBox(height: 16),
+        Text(
+          'Memuat konten...',
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            color: AppColors.primary,
+            fontWeight: FontWeight.w600,
+          ),
         ),
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _incrementCounter,
-        tooltip: 'Tambah',
-        child: const Icon(Icons.add),
-      ),
+      ],
     );
   }
 }
